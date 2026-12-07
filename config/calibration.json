@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "calibration_status": "UNMEASURED_PLACEHOLDER_TODO_RUN_KILL_TEST",
+  "notes": "Thresholds marked null or unmeasured MUST be populated by running kill_test.py on the target Raspberry Pi 5 + IMX219 NoIR + HLK-LD2410C hardware inside the vehicle. Do NOT hardcode unmeasured thresholds.",
+  "evm": {
+    "snr_threshold": null,
+    "snr_threshold_status": "UNMEASURED_PLACEHOLDER_TODO_RUN_KILL_TEST",
+    "snr_threshold_target_criteria": {
+      "min_recall": 0.90,
+      "max_fpr": 0.05
+    },
+    "settle_seconds": 10.0,
+    "window_seconds": 20.0,
+    "fps": 30.0,
+    "bandpass_low_hz": 0.2,
+    "bandpass_high_hz": 1.0,
+    "butterworth_order": 4,
+    "pyramid_levels": 3,
+    "locked_exposure_us": 10000,
+    "max_buffer_ram_mb": 65.0
+  },
+  "radar_ld2410": {
+    "uart_port": "/dev/ttyAMA0",
+    "baud_rate": 256000,
+    "gate_spacing_m": 0.75,
+    "monitored_gates": [0, 1, 2, 3, 4],
+    "empty_cabin_baseline_stationary": [0.0, 0.0, 0.0, 0.0, 0.0],
+    "stationary_energy_margin": null,
+    "baseline_status": "UNMEASURED_PLACEHOLDER_TODO_CALIBRATE_EMPTY_CABIN"
+  },
+  "vision_cascade": {
+    "gate2_poll_hz": 10.0,
+    "safety_heartbeat_s": 1.0,
+    "empty_template_similarity_threshold": null,
+    "dhash_hamming_threshold": null,
+    "frame_diff_threshold": null,
+    "driver_ear_threshold": 0.22,
+    "driver_head_pitch_deg_threshold": 25.0,
+    "calibration_status": "UNMEASURED_PLACEHOLDER_TODO_TUNE_IN_CABIN"
+  }
+}

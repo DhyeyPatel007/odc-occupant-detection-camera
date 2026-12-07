@@ -1,0 +1,105 @@
+{
+  "schema_version": "1.0",
+  "mount_profile": {
+    "mount_id": "central_roof_dome",
+    "camera_model": "Arducam IMX219 8MP NoIR",
+    "lens_fov_deg_min": 120,
+    "capture_width": 1640,
+    "capture_height": 1232,
+    "pixel_format": "RGB888",
+    "sensor_mode_note": "Full-sensor 2x2 binned mode (1640x1232). Do NOT use 1920x1080 or 640x480; both crop the sensor FoV and clip outer seats."
+  },
+  "rated_capacity": 5,
+  "seats": [
+    {
+      "seat_id": "Driver",
+      "row": "front",
+      "position": "left",
+      "is_driver": true,
+      "polygon_norm": [
+        [0.08, 0.08],
+        [0.46, 0.08],
+        [0.48, 0.48],
+        [0.06, 0.48]
+      ],
+      "belt_corridor_norm": {
+        "shoulder_anchor": [0.13, 0.14],
+        "opposite_hip_anchor": [0.42, 0.43]
+      }
+    },
+    {
+      "seat_id": "Front_Pass",
+      "row": "front",
+      "position": "right",
+      "is_driver": false,
+      "polygon_norm": [
+        [0.54, 0.08],
+        [0.92, 0.08],
+        [0.94, 0.48],
+        [0.52, 0.48]
+      ],
+      "belt_corridor_norm": {
+        "shoulder_anchor": [0.87, 0.14],
+        "opposite_hip_anchor": [0.58, 0.43]
+      }
+    },
+    {
+      "seat_id": "Rear_Left",
+      "row": "rear",
+      "position": "left",
+      "is_driver": false,
+      "polygon_norm": [
+        [0.05, 0.56],
+        [0.34, 0.56],
+        [0.35, 0.94],
+        [0.04, 0.94]
+      ],
+      "belt_corridor_norm": {
+        "shoulder_anchor": [0.09, 0.61],
+        "opposite_hip_anchor": [0.31, 0.89]
+      }
+    },
+    {
+      "seat_id": "Rear_Center",
+      "row": "rear",
+      "position": "center",
+      "is_driver": false,
+      "polygon_norm": [
+        [0.35, 0.56],
+        [0.65, 0.56],
+        [0.65, 0.94],
+        [0.35, 0.94]
+      ],
+      "belt_corridor_norm": {
+        "shoulder_anchor": [0.39, 0.61],
+        "opposite_hip_anchor": [0.61, 0.89]
+      }
+    },
+    {
+      "seat_id": "Rear_Right",
+      "row": "rear",
+      "position": "right",
+      "is_driver": false,
+      "polygon_norm": [
+        [0.66, 0.56],
+        [0.95, 0.56],
+        [0.96, 0.94],
+        [0.65, 0.94]
+      ],
+      "belt_corridor_norm": {
+        "shoulder_anchor": [0.91, 0.61],
+        "opposite_hip_anchor": [0.69, 0.89]
+      }
+    }
+  ],
+  "footwell_mask": {
+    "zone_id": "Rear_Footwell",
+    "polygon_norm": [
+      [0.08, 0.48],
+      [0.92, 0.48],
+      [0.92, 0.56],
+      [0.08, 0.56]
+    ],
+    "coverage_note": "Central roof-dome lens has partial occlusion into rear footwell beneath front seatbacks; HLK-LD2410C 24 GHz radar (0-3 m gates) provides primary parked-cabin coverage for footwell-occluded child/pet presence."
+  }
+}

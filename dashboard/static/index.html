@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ODC Phase 1 — Occupant Detection Camera</title>
+    <meta
+      name="description"
+      content="Raspberry Pi 5 in-car occupant detection dashboard: 5-seat map, EVM respiration FFT spectrum & heatmap, HLK-LD2410C 24 GHz radar gates, and Week 1 kill-test ROC calibration."
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <!-- Strict 3-Zone Top Bar -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#seat-map" class="brand-wordmark" data-nav="seat-map">ODC Phase 1</a>
+        <nav class="topbar-nav" aria-label="Primary sections">
+          <button type="button" class="nav-link active" data-view="seat-map" aria-pressed="true">
+            Seat Map
+          </button>
+          <button type="button" class="nav-link" data-view="evm-radar" aria-pressed="false">
+            EVM &amp; Radar
+          </button>
+          <button type="button" class="nav-link" data-view="kill-test" aria-pressed="false">
+            Kill-Test ROC
+          </button>
+        </nav>
+        <button type="button" id="btn-parked-scan" class="btn-primary">
+          Parked Scan
+        </button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Context Metadata + Scenario Switcher -->
+      <section class="context-bar" aria-label="Stream metadata and simulation scenarios">
+        <div class="context-meta mono">
+          <span id="stream-mode-label">Connecting...</span>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <span>IMX219 NoIR 1640×1232 RGB888</span>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <span id="telemetry-rate-label">5.0 Hz</span>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <span id="telemetry-timestamp">--:--:-- UTC</span>
+        </div>
+
+        <div class="scenario-bar" role="group" aria-label="Simulation scenario presets">
+          <button type="button" class="scenario-btn" data-scenario="driving_nominal">
+            Driving Nominal
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="driving_alerts">
+            Drowsy / Belt Alert
+          </button>
+          <button type="button" class="scenario-btn active" data-scenario="parked_child_blanket">
+            Parked EVM Alarm
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="night_ir">
+            Night-IR 850 nm
+          </button>
+          <button type="button" class="scenario-btn" data-scenario="boot_blind">
+            Boot-Blind Wake
+          </button>
+        </div>
+      </section>
+
+      <!-- Critical Parked Occupant Fusion Alarm Banner -->
+      <section id="critical-alarm-banner" class="alarm-banner" role="alert" aria-live="assertive">
+        <div>
+          <div class="alarm-title">✖ Critical Parked Occupant Alarm Active</div>
+          <div id="alarm-sources-text" class="alarm-sources mono">
+            Fusion sources: Layer1_StateTracker · EVM_Respiration · LD2410C_Radar
+          </div>
+        </div>
+        <div class="mono" style="font-size: 12.5px; color: #fecaca">
+          Dual-Modal Lockout Verified · Ignition OFF
+        </div>
+      </section>
+
+      <!-- 6-Cell Vehicle & Summary Telemetry Strip -->
+      <section class="telemetry-strip" aria-label="Vehicle and occupancy summary">
+        <div class="metric-cell">
+          <div class="metric-label">Living Occupants</div>
+          <div id="metric-occupants" class="metric-value mono">0 / 5</div>
+          <div id="metric-overload" class="metric-sub">Rated capacity nominal</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">Ignition &amp; Doors</div>
+          <div id="metric-ignition" class="metric-value mono">OFF</div>
+          <div id="metric-doors" class="metric-sub">Doors closed</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">Active Mode</div>
+          <div id="metric-mode" class="metric-value mono" style="font-size: 14px">
+            parked_evm_radar_scan
+          </div>
+          <div id="metric-vision-health" class="metric-sub">Vision health: nominal</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">Boot-Blind Flag</div>
+          <div id="metric-boot-blind" class="metric-value mono">CLEAR</div>
+          <div id="metric-parked-current" class="metric-sub">Switched rail active</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">EVM Buffer &amp; Exposure</div>
+          <div id="metric-evm-ram" class="metric-value mono">36.13 MB</div>
+          <div class="metric-sub mono">Limit &lt; 65 MB · 10000 us lock</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">LD2410C 24 GHz Rail</div>
+          <div id="metric-radar-rail" class="metric-value mono">POWERED</div>
+          <div id="metric-radar-excess" class="metric-sub mono">Max excess: +0.0</div>
+        </div>
+      </section>
+
+      <!-- VIEW 1: Seat Map + Side EVM/Radar Console -->
+      <section id="view-seat-map" class="view-section active">
+        <div class="workspace-grid">
+          <!-- Left Column: Architectural 5-Seat Map + Power/Boot State -->
+          <div>
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h1 class="panel-title">Cabin Seat Map</h1>
+                  <div class="panel-subtitle">
+                    Click any seat to inspect its Hann-windowed EVM respiratory FFT spectrum.
+                  </div>
+                </div>
+                <div class="panel-header-meta mono">5 ROIs · 1 s Heartbeat</div>
+              </div>
+
+              <div class="cabin-shell">
+                <div class="cabin-orientation mono">
+                  <span>FRONT WINDSHIELD ↑</span>
+                  <span>CENTRAL ROOF DOME · ≥120° NOIR</span>
+                </div>
+
+                <div id="seat-row-front" class="seat-row seat-row-front"></div>
+
+                <div class="footwell-band" id="footwell-note-box">
+                  <strong>Footwell Coverage Note:</strong>
+                  <span id="footwell-note-text">
+                    Central roof-dome lens has partial occlusion into rear footwell beneath front
+                    seatbacks; HLK-LD2410C 24 GHz radar (0–3 m gates) provides primary parked-cabin
+                    coverage.
+                  </span>
+                </div>
+
+                <div id="seat-row-rear" class="seat-row seat-row-rear"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Power Latch &amp; Boot-Blind Reconstruction</h2>
+                  <div class="panel-subtitle">
+                    Pi-only P-MOSFET + diode-OR latch · Wake on door-open · No occupant photos stored
+                  </div>
+                </div>
+              </div>
+              <div class="power-grid">
+                <div class="power-item">
+                  <div class="kv-label">Parked Current State</div>
+                  <div id="power-current-state" class="metric-value mono" style="font-size: 14px">
+                    --
+                  </div>
+                </div>
+                <div class="power-item">
+                  <div class="kv-label">Night-IR Illumination Rule</div>
+                  <div id="power-ir-state" class="metric-value mono" style="font-size: 14px">
+                    Day RGB / 850 nm DC Off
+                  </div>
+                </div>
+              </div>
+              <div class="boot-events">
+                <div class="kv-label">Reconstructed Switch Events During Boot</div>
+                <ul id="boot-events-list">
+                  <li>No boot-blind switch discrepancies detected.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: EVM Spectrum/Heatmap + LD2410C Radar Gates -->
+          <div>
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 id="evm-panel-title" class="panel-title">EVM Respiration Spectrum</h2>
+                  <div id="evm-panel-subtitle" class="panel-subtitle mono">
+                    Seat: Rear_Left · 0.2–1.0 Hz Butterworth · 20 s / 600 frames
+                  </div>
+                </div>
+                <div class="segmented" role="group" aria-label="EVM display mode">
+                  <button
+                    type="button"
+                    id="btn-mode-spectrum"
+                    class="seg-btn active"
+                    aria-pressed="true"
+                  >
+                    FFT Spectrum
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-mode-heatmap"
+                    class="seg-btn"
+                    aria-pressed="false"
+                  >
+                    Heatmap
+                  </button>
+                </div>
+              </div>
+
+              <div class="canvas-wrap" data-testid="evm-visual-stage">
+                <canvas
+                  id="evm-canvas"
+                  width="640"
+                  height="300"
+                  aria-label="EVM respiratory FFT spectrum and magnified motion heatmap"
+                ></canvas>
+                <div class="canvas-footer mono">
+                  <span id="evm-readout-primary">Peak: -- Hz (-- BPM) · SNR: --</span>
+                  <div id="heatmap-legend" class="heatmap-legend" style="display: none">
+                    <span>Low</span>
+                    <span class="legend-ramp" aria-hidden="true"></span>
+                    <span>High Motion</span>
+                  </div>
+                  <span id="evm-threshold-label">Threshold: uncalibrated placeholder</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">HLK-LD2410C 24 GHz Radar (0–3 m Gates)</h2>
+                  <div class="panel-subtitle mono">
+                    UART 256000 baud · 0.75 m bins · Switched rail only
+                  </div>
+                </div>
+                <div id="radar-status-text" class="status-text green mono">● Clear</div>
+              </div>
+
+              <div id="radar-gates-grid" class="radar-grid" aria-label="Radar gate energies"></div>
+              <div class="notice-box mono" id="radar-footer-note">
+                Amber line indicates calibrated empty-cabin stationary baseline per 0.75 m range bin.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: Dedicated Full-Width EVM & Radar Diagnostics -->
+      <section id="view-evm-radar" class="view-section">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Per-Seat EVM Spectral Summary &amp; Pyramid Budget</h2>
+              <div class="panel-subtitle">
+                3-level Gaussian pyramid (1640×1232 → 205×154) · 10 s settle · 20 s window · Locked
+                10 ms exposure
+              </div>
+            </div>
+            <div class="panel-subtitle mono" id="evm-diag-ram-badge">36.13 MB / 65.00 MB RAM</div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table mono">
+              <thead>
+                <tr>
+                  <th>Seat ID</th>
+                  <th>Peak Freq (Hz)</th>
+                  <th>Resp Rate (BPM)</th>
+                  <th>Respiratory SNR</th>
+                  <th>Noise Floor</th>
+                  <th>Threshold Status</th>
+                </tr>
+              </thead>
+              <tbody id="evm-seat-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: Week 1 Kill-Test ROC Curve & 6 s vs 20 s Window Comparison -->
+      <section id="view-kill-test" class="view-section">
+        <div class="roc-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Week 1 Kill-Test ROC Curve (24 Trials)</h2>
+                <div id="roc-subtitle" class="panel-subtitle mono">
+                  Target: Recall ≥ 90% and FPR ≤ 5% · Source: Simulation
+                </div>
+              </div>
+              <div id="roc-auc-label" class="metric-value mono" style="font-size: 16px">
+                AUC --
+              </div>
+            </div>
+
+            <div class="canvas-wrap">
+              <canvas
+                id="roc-canvas"
+                width="580"
+                height="340"
+                aria-label="Receiver Operating Characteristic curve from kill_test.py"
+              ></canvas>
+              <div class="canvas-footer mono">
+                <span id="roc-threshold-readout">Calibrated SNR Threshold: --</span>
+                <span id="roc-op-point">Recall: -- · FPR: --</span>
+              </div>
+            </div>
+
+            <div id="roc-disclaimer" class="notice-box">
+              Threshold shown is computed from offline simulation data. Run
+              <span class="mono">python3 kill_test.py</span> on the Raspberry Pi 5 + IMX219 NoIR
+              inside the target vehicle to measure hardware ROC and populate
+              <span class="mono">config/calibration.json</span>.
+            </div>
+          </div>
+
+          <div>
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">6 s vs 20 s Acquisition Window Comparison</h2>
+                  <div class="panel-subtitle">
+                    Offline phone-video / synthetic blanket breathing resolution analysis
+                  </div>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table mono">
+                  <thead>
+                    <tr>
+                      <th>Window</th>
+                      <th>Freq Res (Δf)</th>
+                      <th>BPM Step</th>
+                      <th>Measured BPM</th>
+                      <th>Measured SNR</th>
+                    </tr>
+                  </thead>
+                  <tbody id="win-compare-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">24-Trial Kill-Test Log (6 Conditions × 4 Repeats)</h2>
+                  <div class="panel-subtitle">Half day, half night-IR · Logged to CSV</div>
+                </div>
+              </div>
+              <div class="table-scroll" style="max-height: 320px; overflow-y: auto">
+                <table class="data-table mono">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Condition</th>
+                      <th>Lighting</th>
+                      <th>EVM SNR</th>
+                      <th>BPM</th>
+                      <th>Radar E</th>
+                      <th>Verdict</th>
+                    </tr>
+                  </thead>
+                  <tbody id="kill-test-trials-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

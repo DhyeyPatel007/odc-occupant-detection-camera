@@ -1,0 +1,6 @@
+{
+  "name": "ODC Phase 1 — Occupant Detection Camera",
+  "description": "Raspberry Pi 5 in-car occupant safety prototype: Arducam IMX219 NoIR vision cascade, Eulerian Video Magnification (EVM) respiration engine, HLK-LD2410C 24 GHz radar fusion, Week 1 kill-test ROC harness, and FastAPI seat-map dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
