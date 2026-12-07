@@ -1,0 +1,6 @@
+seat_id,mount_a_id,mount_b_id,yolo_conf_a,yolo_conf_b,kp_vis_a,kp_vis_b,coverage_pct_a,coverage_pct_b,belt_detect_pct_a,belt_detect_pct_b,evm_snr_a,evm_snr_b,seat_winner,composite_score_a,composite_score_b
+Driver,central_roof_dome,rearview_mirror_stalk,0.91,0.95,14.2,16.0,92.0,96.0,82.0,93.0,17.535,14.275,rearview_mirror_stalk,89.71,95.62
+Front_Pass,central_roof_dome,rearview_mirror_stalk,0.92,0.94,14.5,15.8,93.0,95.0,84.0,92.0,12.192,16.528,rearview_mirror_stalk,90.86,94.79
+Rear_Left,central_roof_dome,rearview_mirror_stalk,0.9,0.78,14.8,10.4,94.0,71.0,86.0,62.0,16.764,10.241,central_roof_dome,91.41,74.44
+Rear_Center,central_roof_dome,rearview_mirror_stalk,0.89,0.82,14.6,11.6,95.0,78.0,85.0,68.0,10.562,7.74,central_roof_dome,90.98,74.73
+Rear_Right,central_roof_dome,rearview_mirror_stalk,0.9,0.77,14.7,10.2,94.0,70.0,86.0,61.0,19.847,7.774,central_roof_dome,91.29,69.15

@@ -1,0 +1,11 @@
+path: /app/applet/artifacts/dataset_sim
+train: images/train
+val: images/val
+test: images/test
+kpt_shape: [17, 3]
+names:
+  0: adult
+  1: child
+  2: infant_seat
+  3: object
+  4: belt_strap

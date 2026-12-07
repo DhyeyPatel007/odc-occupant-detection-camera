@@ -1,0 +1,16 @@
+[Unit]
+Description=ODC Phase 2 — Occupant Detection Camera Service (Raspberry Pi 5)
+After=local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/odc-phase2
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/pi/odc-phase2/.venv/bin/uvicorn dashboard.server:app --host 0.0.0.0 --port 8000
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -155,6 +155,30 @@ async def get_kill_test_roc() -> JSONResponse:
     raise HTTPException(status_code=404, detail="No kill-test ROC summary generated yet.")
 
 
+@app.get("/api/phase2/vidmag")
+async def get_phase2_vidmag_crosscheck() -> JSONResponse:
+    path = ROOT_DIR / "artifacts" / "vidmag_crosscheck" / "crosscheck_report.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Run tools/vidmag_crosscheck.py first.")
+    return JSONResponse(json.loads(path.read_text(encoding="utf-8")))
+
+
+@app.get("/api/phase2/mount-ab")
+async def get_phase2_mount_ab() -> JSONResponse:
+    path = ROOT_DIR / "artifacts" / "mount_ab" / "mount_ab_summary.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Run tools/mount_ab_test.py first.")
+    return JSONResponse(json.loads(path.read_text(encoding="utf-8")))
+
+
+@app.get("/api/phase2/validation-matrix")
+async def get_phase2_validation_matrix() -> JSONResponse:
+    path = ROOT_DIR / "artifacts" / "validation_matrix" / "validation_matrix.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Run tools/validation_matrix.py first.")
+    return JSONResponse(json.loads(path.read_text(encoding="utf-8")))
+
+
 @app.websocket("/ws/telemetry")
 async def websocket_telemetry(websocket: WebSocket) -> None:
     """Stream JSON seat-map contract at 5 Hz to connected phone/laptop browsers."""

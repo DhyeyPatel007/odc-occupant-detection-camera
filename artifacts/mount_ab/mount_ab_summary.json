@@ -1,0 +1,122 @@
+{
+  "summary": {
+    "source_mode": "simulation",
+    "mount_a_id": "central_roof_dome",
+    "mount_b_id": "rearview_mirror_stalk",
+    "evm_included": true,
+    "metrics_evaluated": [
+      "yolo_confidence",
+      "keypoint_visibility_count",
+      "seat_polygon_coverage_pct",
+      "belt_strap_detectability_pct",
+      "evm_snr"
+    ],
+    "seat_wins": {
+      "central_roof_dome": 3,
+      "rearview_mirror_stalk": 2,
+      "tie": 0
+    },
+    "mean_composite_score": {
+      "central_roof_dome": 90.85,
+      "rearview_mirror_stalk": 81.75
+    },
+    "mean_evm_snr": {
+      "central_roof_dome": 15.38,
+      "rearview_mirror_stalk": 11.312
+    },
+    "recommended_mount": "central_roof_dome",
+    "note": "SIMULATION ONLY \u2014 verifies A/B pipeline & EVM SNR scoring. Collect live 1640x1232 IMX219 NoIR recordings on both physical mounts in the target car before finalizing mount choice."
+  },
+  "per_seat": [
+    {
+      "seat_id": "Driver",
+      "mount_a_id": "central_roof_dome",
+      "mount_b_id": "rearview_mirror_stalk",
+      "yolo_conf_a": 0.91,
+      "yolo_conf_b": 0.95,
+      "kp_vis_a": 14.2,
+      "kp_vis_b": 16.0,
+      "coverage_pct_a": 92.0,
+      "coverage_pct_b": 96.0,
+      "belt_detect_pct_a": 82.0,
+      "belt_detect_pct_b": 93.0,
+      "evm_snr_a": 17.535,
+      "evm_snr_b": 14.275,
+      "seat_winner": "rearview_mirror_stalk",
+      "composite_score_a": 89.71,
+      "composite_score_b": 95.62
+    },
+    {
+      "seat_id": "Front_Pass",
+      "mount_a_id": "central_roof_dome",
+      "mount_b_id": "rearview_mirror_stalk",
+      "yolo_conf_a": 0.92,
+      "yolo_conf_b": 0.94,
+      "kp_vis_a": 14.5,
+      "kp_vis_b": 15.8,
+      "coverage_pct_a": 93.0,
+      "coverage_pct_b": 95.0,
+      "belt_detect_pct_a": 84.0,
+      "belt_detect_pct_b": 92.0,
+      "evm_snr_a": 12.192,
+      "evm_snr_b": 16.528,
+      "seat_winner": "rearview_mirror_stalk",
+      "composite_score_a": 90.86,
+      "composite_score_b": 94.79
+    },
+    {
+      "seat_id": "Rear_Left",
+      "mount_a_id": "central_roof_dome",
+      "mount_b_id": "rearview_mirror_stalk",
+      "yolo_conf_a": 0.9,
+      "yolo_conf_b": 0.78,
+      "kp_vis_a": 14.8,
+      "kp_vis_b": 10.4,
+      "coverage_pct_a": 94.0,
+      "coverage_pct_b": 71.0,
+      "belt_detect_pct_a": 86.0,
+      "belt_detect_pct_b": 62.0,
+      "evm_snr_a": 16.764,
+      "evm_snr_b": 10.241,
+      "seat_winner": "central_roof_dome",
+      "composite_score_a": 91.41,
+      "composite_score_b": 74.44
+    },
+    {
+      "seat_id": "Rear_Center",
+      "mount_a_id": "central_roof_dome",
+      "mount_b_id": "rearview_mirror_stalk",
+      "yolo_conf_a": 0.89,
+      "yolo_conf_b": 0.82,
+      "kp_vis_a": 14.6,
+      "kp_vis_b": 11.6,
+      "coverage_pct_a": 95.0,
+      "coverage_pct_b": 78.0,
+      "belt_detect_pct_a": 85.0,
+      "belt_detect_pct_b": 68.0,
+      "evm_snr_a": 10.562,
+      "evm_snr_b": 7.74,
+      "seat_winner": "central_roof_dome",
+      "composite_score_a": 90.98,
+      "composite_score_b": 74.73
+    },
+    {
+      "seat_id": "Rear_Right",
+      "mount_a_id": "central_roof_dome",
+      "mount_b_id": "rearview_mirror_stalk",
+      "yolo_conf_a": 0.9,
+      "yolo_conf_b": 0.77,
+      "kp_vis_a": 14.7,
+      "kp_vis_b": 10.2,
+      "coverage_pct_a": 94.0,
+      "coverage_pct_b": 70.0,
+      "belt_detect_pct_a": 86.0,
+      "belt_detect_pct_b": 61.0,
+      "evm_snr_a": 19.847,
+      "evm_snr_b": 7.774,
+      "seat_winner": "central_roof_dome",
+      "composite_score_a": 91.29,
+      "composite_score_b": 69.15
+    }
+  ]
+}

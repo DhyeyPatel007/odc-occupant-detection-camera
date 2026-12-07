@@ -1,0 +1,137 @@
+{
+  "software_total": 9,
+  "software_passed": 9,
+  "software_failed": 0,
+  "hardware_pending": 7,
+  "all_software_passed": true,
+  "cells": [
+    {
+      "cell_id": "V01_EVM_CORE",
+      "category": "EVM_Refinement",
+      "description": "0.2-1.0 Hz Butterworth/PyEVM + AlgorithmicPlanet BPM, <65 MB RAM, NULL threshold placeholder",
+      "scope": "software_verified",
+      "status": "PASS",
+      "evidence": "peak=0.3027 Hz (18.16 BPM), SNR=5.009, RAM=36.13 MB, thr=None"
+    },
+    {
+      "cell_id": "V02_VIDMAG_CROSSCHECK",
+      "category": "EVM_Refinement",
+      "description": "ODC EVM engine agrees with vidmag MIT-validated NumPy baseline on identical multi-seat clip",
+      "scope": "software_verified",
+      "status": "PASS",
+      "evidence": "Rear_Left ideal_r=0.99999 bw_gt_r=0.9813 (diff=0.04 BPM), Front_Pass ideal_r=1.0 bw_gt_r=0.9799 (diff=0.01 BPM)"
+    },
+    {
+      "cell_id": "V03_MOUNT_AB_WITH_EVM",
+      "category": "Mount_AB",
+      "description": "Mount A/B tool compares YOLO conf, keypoints, polygon coverage, belt %, and EVM SNR per seat",
+      "scope": "software_verified",
+      "status": "PASS",
+      "evidence": "5 seats evaluated; sim mean EVM SNR={'central_roof_dome': 15.38, 'rearview_mirror_stalk': 11.312}"
+    },
+    {
+      "cell_id": "V04_KILL_TEST_ROC_SIM",
+      "category": "Kill_Test",
+      "description": "24-trial protocol (6 conditions x 4 repeats, day + night-IR) outputs CSV + ROC threshold",
+      "scope": "software_verified",
+      "status": "PASS",
+      "evidence": "24 trials, sim AUC=1.0, sim thr=3.798 (Recall=1.0, FPR=0.0)"
+    },
+    {
+      "cell_id": "V05_CAMERA_MODE_GUARD",
+      "category": "Vision_Safety",
+      "description": "Enforce 1640x1232 RGB888 full-sensor mode; forbid 1920x1080 and 640x480",
+      "scope": "software_verified",
+      "status": "PASS",
+      "evidence": "1640x1232 accepted; 1920x1080 raised ValueError"
+    },
+    {
+      "cell_id": "V06_BELT_NIGHT_DROWSINESS",
+      "category": "Vision_Safety",
+      "description": "Day strap corridor check, night-IR buckle-only rule, Driver-only EAR<0.22 & pitch>25 deg",
+      "scope": "software_verified",
+      "status": "PASS",
+      "evidence": "day=routed, night=night_hw_only, driver_drowsy=True (EAR=0.04, pitch=30.0), pass_drowsy=False"
+    },
+    {
+      "cell_id": "V07_ALARM_ESCALATION",
+      "category": "Alarm_Escalation",
+      "description": "4-stage escalation (verify -> cabin buzzer -> horn/hazard -> persist) + door-open disarm",
+      "scope": "software_verified",
+      "status": "PASS",
+      "evidence": "stages traversed=1->2->3->4->0; audit_events=5"
+    },
+    {
+      "cell_id": "V08_POWER_LATCH_BOOT_BLIND",
+      "category": "Power_Boot",
+      "description": "Boot-blind reconstruction, switched radar rail only during scan, NO-PWM IR lockout, clean latch release",
+      "scope": "software_verified",
+      "status": "PASS",
+      "evidence": "boot_blind=True, events=2, pwm_blocked=True, latch_released=True"
+    },
+    {
+      "cell_id": "V09_DATASET_PRIVACY_YOLO",
+      "category": "Dataset_FineTune",
+      "description": "Consent gate blocks unconsented photos; Phase2Hook exports valid YOLO labels & dataset.yaml",
+      "scope": "software_verified",
+      "status": "PASS",
+      "evidence": "consent_enforced=True, dataset_valid=True, samples=1"
+    },
+    {
+      "cell_id": "H01_PICAMERA2_1640X1232",
+      "category": "Hardware_Camera",
+      "description": "Arducam IMX219 NoIR 1640x1232 RGB888 capture + 10000 us exposure lock",
+      "scope": "hardware_required",
+      "status": "REQUIRES_PI_HARDWARE",
+      "evidence": "Requires physical Raspberry Pi 5 + IMX219 NoIR + HLK-LD2410C + vehicle cabin"
+    },
+    {
+      "cell_id": "H02_850NM_DC_IR_NO_FLICKER",
+      "category": "Hardware_Camera",
+      "description": "Constant-current DC 850 nm IR verified flicker-free in 0.2-1.0 Hz EVM band",
+      "scope": "hardware_required",
+      "status": "REQUIRES_PI_HARDWARE",
+      "evidence": "Requires physical Raspberry Pi 5 + IMX219 NoIR + HLK-LD2410C + vehicle cabin"
+    },
+    {
+      "cell_id": "H03_LD2410C_UART_CABIN",
+      "category": "Hardware_Radar",
+      "description": "HLK-LD2410C 256000 baud UART engineering-mode empty-cabin baseline in vehicle",
+      "scope": "hardware_required",
+      "status": "REQUIRES_PI_HARDWARE",
+      "evidence": "Requires physical Raspberry Pi 5 + IMX219 NoIR + HLK-LD2410C + vehicle cabin"
+    },
+    {
+      "cell_id": "H04_PMOSFET_LATCH_DRAW",
+      "category": "Hardware_Power",
+      "description": "Pi-only P-MOSFET + diode-OR latch wake on door-open & parked quiescent current measurement",
+      "scope": "hardware_required",
+      "status": "REQUIRES_PI_HARDWARE",
+      "evidence": "Requires physical Raspberry Pi 5 + IMX219 NoIR + HLK-LD2410C + vehicle cabin"
+    },
+    {
+      "cell_id": "H05_REAL_24_TRIAL_ROC",
+      "category": "Hardware_KillTest",
+      "description": "24-trial Week 1 kill-test inside target vehicle to replace NULL SNR threshold in config/calibration.json",
+      "scope": "hardware_required",
+      "status": "REQUIRES_PI_HARDWARE",
+      "evidence": "Requires physical Raspberry Pi 5 + IMX219 NoIR + HLK-LD2410C + vehicle cabin"
+    },
+    {
+      "cell_id": "H06_MOUNT_AB_IN_CAR",
+      "category": "Hardware_MountAB",
+      "description": "Physical Mount A (roof dome) vs Mount B (mirror stalk) in-car capture & EVM SNR comparison",
+      "scope": "hardware_required",
+      "status": "REQUIRES_PI_HARDWARE",
+      "evidence": "Requires physical Raspberry Pi 5 + IMX219 NoIR + HLK-LD2410C + vehicle cabin"
+    },
+    {
+      "cell_id": "H07_YOLO_INT8_PI5_LATENCY",
+      "category": "Hardware_Inference",
+      "description": "Fine-tuned YOLOv8n + YOLOv8n-pose ONNX/NCNN INT8 latency benchmark on Raspberry Pi 5",
+      "scope": "hardware_required",
+      "status": "REQUIRES_PI_HARDWARE",
+      "evidence": "Requires physical Raspberry Pi 5 + IMX219 NoIR + HLK-LD2410C + vehicle cabin"
+    }
+  ]
+}

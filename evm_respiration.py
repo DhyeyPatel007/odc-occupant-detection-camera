@@ -1,5 +1,24 @@
 #!/usr/bin/env python3
-"""ODC Phase 1 — Eulerian Video Magnification (EVM) Respiration Engine.
+"""ODC Phase 1 + Phase 2 — Eulerian Video Magnification (EVM) Respiration Engine.
+
+Open-source EVM refinement lineage (Phase 2):
+  1. Spatial pyramid & temporal filter architecture adapted from PyEVM
+     (https://github.com/vgoehler/PyEVM — BSD licence): multi-level Gaussian &
+     Laplacian pyramid decomposition (`build_gaussian_pyramid`,
+     `build_laplacian_pyramid`) plus selectable temporal bandpass filters
+     (zero-phase Butterworth SOS, ideal FFT bandpass, and low-RAM first-order
+     streaming IIR bandpass).
+  2. Correctness cross-checked against vidmag's MIT-validated NumPy baseline
+     (https://github.com/iamkucuk/eulerian-video-magnification-cuda) via
+     `tools/vidmag_crosscheck.py`.
+  3. Video -> FFT-peak -> physiological rate pattern adapted from
+     AlgorithmicPlanet's Eulerian heart-rate repo
+     (https://github.com/AlgorithmicPlanet/Eulerian-Heart-rate-measurement-with-video-magnification
+     — MIT licence), retuned from heart-rate (0.8–3.0 Hz, face Haar ROI) to the
+     0.2–1.0 Hz (12–60 breaths/min) respiratory band over normalized seat ROIs.
+  * Citation only (non-commercial licence — NOT shipped): Wu et al.,
+    "Eulerian Video Magnification for Revealing Subtle Changes in the World",
+    ACM Transactions on Graphics (SIGGRAPH 2012), MIT CSAIL.
 
 Hard architectural rules (locked 7 Dec 2026):
   - Strictly Ignition OFF only: refuses to run while driving (engine/road
@@ -9,20 +28,22 @@ Hard architectural rules (locked 7 Dec 2026):
   - Locked camera exposure at 10000 us (10 ms) with AeEnable=False and
     AwbEnable=False during EVM bursts to eliminate 50/100 Hz mains flicker.
   - 3-level Gaussian pyramid downsampling from 1640x1232 -> 205x154.
-  - Butterworth bandpass 0.2–1.0 Hz (12–60 breaths/min).
+  - Butterworth bandpass 0.2–1.0 Hz (12–60 breaths/min), with ideal FFT
+    bandpass available for magnification & vidmag baseline comparison.
   - Per-seat FFT with Hann window -> respiratory SNR + BPM per seat.
   - Magnified spatial heatmap output for the dashboard toggle.
-  - Strict RAM budget: < 65 MB for frame buffers.
-  - NO hardcoded SNR threshold (e.g. never hardcode 4.5). Threshold MUST come
-    from config/calibration.json populated by kill_test.py's measured ROC curve.
+  - Strict RAM budget: < 65 MB for frame buffers (36.13 MB int16 Level-3 ring).
+  - NO hardcoded SNR threshold (never hardcode 4.5). Threshold MUST come from
+    config/calibration.json populated by kill_test.py's measured ROC curve.
   - Privacy: zero occupant photos stored on disk; frame ring buffer lives only
-    in volatile RAM and is overwritten/cleared immediately after spectral extraction.
+    in volatile RAM and is cleared after spectral extraction.
 """
 
 from __future__ import annotations
 
 import argparse
 import array
+import cmath
 import json
 import math
 import random
@@ -53,7 +74,7 @@ except ImportError:
     HAS_CV2 = False
 
 
-# --- Locked Phase 1 EVM Constants ---
+# --- Locked Phase 1/2 EVM Constants ---
 SENSOR_WIDTH = 1640
 SENSOR_HEIGHT = 1232
 PYRAMID_LEVELS = 3
@@ -82,6 +103,9 @@ INT16_LUM_SCALE = 16.0
 HEATMAP_WIDTH = 41
 HEATMAP_HEIGHT = 31
 
+# Supported temporal filters (adapted from PyEVM / vidmag)
+VALID_TEMPORAL_FILTERS = ("butterworth_sos", "ideal_fft", "iir_first_order")
+
 
 class IgnitionActiveError(RuntimeError):
     """Raised if EVM acquisition is attempted while vehicle ignition is ON."""
@@ -103,8 +127,9 @@ class EVMConfig:
     butterworth_order: int = RESP_BUTTERWORTH_ORDER
     pyramid_levels: int = PYRAMID_LEVELS
     locked_exposure_us: int = EVM_LOCKED_EXPOSURE_US
+    temporal_filter: str = "butterworth_sos"
     # CRITICAL: Unmeasured placeholder by default (None). NEVER hardcode 4.5.
-    # Populate via kill_test.py ROC calibration.
+    # Populate via kill_test.py ROC calibration on real Pi 5 + car hardware.
     calibrated_snr_threshold: Optional[float] = None
     threshold_status: str = "UNMEASURED_PLACEHOLDER_TODO_RUN_KILL_TEST"
     magnification_alpha: float = 20.0
@@ -128,6 +153,7 @@ class EVMConfig:
             butterworth_order=int(evm.get("butterworth_order", RESP_BUTTERWORTH_ORDER)),
             pyramid_levels=int(evm.get("pyramid_levels", PYRAMID_LEVELS)),
             locked_exposure_us=int(evm.get("locked_exposure_us", EVM_LOCKED_EXPOSURE_US)),
+            temporal_filter=str(evm.get("temporal_filter", "butterworth_sos")),
             calibrated_snr_threshold=(
                 float(evm["snr_threshold"])
                 if evm.get("snr_threshold") is not None
@@ -157,6 +183,7 @@ class SeatEVMResult:
     calibrated_threshold: Optional[float]
     freqs_hz: List[float] = field(default_factory=list)
     magnitudes: List[float] = field(default_factory=list)
+    temporal_filter_used: str = "butterworth_sos"
 
 
 @dataclass
@@ -187,17 +214,105 @@ def estimate_buffer_ram_bytes(
     return int(frame_count) * int(level3_width) * int(level3_height) * int(bytes_per_pixel)
 
 
-def gaussian_pyramid_downsample_3(frame_gray) -> Tuple[int, int, Sequence[float]]:
-    """Apply 3-level Gaussian pyramid downsampling (1640x1232 -> 205x154).
+# ---------------------------------------------------------------------------
+# Spatial Pyramid Decomposition (adapted from vgoehler/PyEVM — BSD licence)
+# ---------------------------------------------------------------------------
 
-    Accepts a 2D NumPy uint8/float array (or 3D RGB array, converted to BT.601
-    luminance), or a nested Python sequence when NumPy is unavailable.
-    Returns (width, height, flat_luminance_values).
+def _to_2d_luminance_list(frame) -> List[List[float]]:
+    """Convert a 2D list or NumPy array into a 2D float luminance matrix."""
+    if HAS_NUMPY and isinstance(frame, np.ndarray):
+        arr = frame
+        if arr.ndim == 3:
+            arr = (
+                0.299 * arr[:, :, 0].astype(np.float32)
+                + 0.587 * arr[:, :, 1].astype(np.float32)
+                + 0.114 * arr[:, :, 2].astype(np.float32)
+            )
+        return arr.astype(np.float32).tolist()
+    return [[float(v) for v in row] for row in frame]
+
+
+def _pyr_down_once_py(rows: List[List[float]]) -> List[List[float]]:
+    """5-tap separable binomial Gaussian blur [1, 4, 6, 4, 1]/16 + 2x decimation."""
+    src_h = len(rows)
+    src_w = len(rows[0]) if src_h else 0
+    if src_h == 0 or src_w == 0:
+        return []
+    # Horizontal 5-tap pass
+    h_blur: List[List[float]] = []
+    for y in range(src_h):
+        r = rows[y]
+        out_r = [0.0] * src_w
+        for x in range(src_w):
+            xm2 = r[max(0, x - 2)]
+            xm1 = r[max(0, x - 1)]
+            x0 = r[x]
+            xp1 = r[min(src_w - 1, x + 1)]
+            xp2 = r[min(src_w - 1, x + 2)]
+            out_r[x] = (xm2 + 4.0 * xm1 + 6.0 * x0 + 4.0 * xp1 + xp2) * 0.0625
+        h_blur.append(out_r)
+    # Vertical 5-tap pass + 2x decimation
+    dst_h = max(1, (src_h + 1) // 2) if src_h > 1 else 1
+    dst_w = max(1, (src_w + 1) // 2) if src_w > 1 else 1
+    # Match exact floor(dim/2) for even dimensions (1640->820->410->205, 1232->616->308->154)
+    if src_h % 2 == 0:
+        dst_h = src_h // 2
+    if src_w % 2 == 0:
+        dst_w = src_w // 2
+    down: List[List[float]] = []
+    for dy in range(dst_h):
+        y = min(src_h - 1, 2 * dy)
+        r_m2 = h_blur[max(0, y - 2)]
+        r_m1 = h_blur[max(0, y - 1)]
+        r_0 = h_blur[y]
+        r_p1 = h_blur[min(src_h - 1, y + 1)]
+        r_p2 = h_blur[min(src_h - 1, y + 2)]
+        row_out = [0.0] * dst_w
+        for dx in range(dst_w):
+            x = min(src_w - 1, 2 * dx)
+            row_out[dx] = (
+                r_m2[x] + 4.0 * r_m1[x] + 6.0 * r_0[x] + 4.0 * r_p1[x] + r_p2[x]
+            ) * 0.0625
+        down.append(row_out)
+    return down
+
+
+def _pyr_up_once_py(rows: List[List[float]], target_h: int, target_w: int) -> List[List[float]]:
+    """Bilinear upsample helper for Laplacian pyramid detail band reconstruction."""
+    src_h = len(rows)
+    src_w = len(rows[0]) if src_h else 0
+    if src_h == 0 or src_w == 0:
+        return [[0.0] * target_w for _ in range(target_h)]
+    out: List[List[float]] = []
+    for y in range(target_h):
+        sy = min(src_h - 1, y * 0.5)
+        y0 = int(sy)
+        y1 = min(src_h - 1, y0 + 1)
+        fy = sy - y0
+        r0 = rows[y0]
+        r1 = rows[y1]
+        row_out = [0.0] * target_w
+        for x in range(target_w):
+            sx = min(src_w - 1, x * 0.5)
+            x0 = int(sx)
+            x1 = min(src_w - 1, x0 + 1)
+            fx = sx - x0
+            top = r0[x0] * (1.0 - fx) + r0[x1] * fx
+            bot = r1[x0] * (1.0 - fx) + r1[x1] * fx
+            row_out[x] = top * (1.0 - fy) + bot * fy
+        out.append(row_out)
+    return out
+
+
+def build_gaussian_pyramid(frame_gray, levels: int = PYRAMID_LEVELS) -> List:
+    """Build a multi-level Gaussian pyramid (PyEVM GDown pattern).
+
+    Returns list `[L0, L1, ..., L_{levels}]` where `L0` is full-resolution
+    luminance and `L_{levels}` is downsampled by `2**levels`.
     """
     if HAS_NUMPY and isinstance(frame_gray, np.ndarray):
         img = frame_gray
         if img.ndim == 3:
-            # Luminance Y = 0.299 R + 0.587 G + 0.114 B (no colour histogram used)
             img = (
                 0.299 * img[:, :, 0].astype(np.float32)
                 + 0.587 * img[:, :, 1].astype(np.float32)
@@ -206,13 +321,12 @@ def gaussian_pyramid_downsample_3(frame_gray) -> Tuple[int, int, Sequence[float]
         else:
             img = img.astype(np.float32)
 
-        for _ in range(PYRAMID_LEVELS):
+        pyr = [img]
+        k = np.array([1.0, 4.0, 6.0, 4.0, 1.0], dtype=np.float32) / 16.0
+        for _ in range(levels):
             if HAS_CV2:
                 img = cv2.pyrDown(img)
             else:
-                # 5-tap separable Gaussian kernel [1, 4, 6, 4, 1] / 16 + 2x decimate
-                k = np.array([1.0, 4.0, 6.0, 4.0, 1.0], dtype=np.float32) / 16.0
-                # Horizontal pass with edge padding
                 padded_h = np.pad(img, ((0, 0), (2, 2)), mode="edge")
                 blur_h = (
                     k[0] * padded_h[:, 0:-4]
@@ -221,7 +335,6 @@ def gaussian_pyramid_downsample_3(frame_gray) -> Tuple[int, int, Sequence[float]
                     + k[3] * padded_h[:, 3:-1]
                     + k[4] * padded_h[:, 4:]
                 )
-                # Vertical pass with edge padding
                 padded_v = np.pad(blur_h, ((2, 2), (0, 0)), mode="edge")
                 blur_v = (
                     k[0] * padded_v[0:-4, :]
@@ -231,33 +344,186 @@ def gaussian_pyramid_downsample_3(frame_gray) -> Tuple[int, int, Sequence[float]
                     + k[4] * padded_v[4:, :]
                 )
                 img = blur_v[::2, ::2]
+            pyr.append(img)
+        return pyr
 
-        h, w = img.shape[:2]
-        return int(w), int(h), img.ravel()
+    rows = _to_2d_luminance_list(frame_gray)
+    pyr_py = [rows]
+    for _ in range(levels):
+        rows = _pyr_down_once_py(rows)
+        pyr_py.append(rows)
+    return pyr_py
 
-    # Pure-Python fallback for 2D list-of-lists frames
-    rows = frame_gray
-    for _ in range(PYRAMID_LEVELS):
-        src_h = len(rows)
-        src_w = len(rows[0]) if src_h else 0
-        dst_h = max(1, src_h // 2)
-        dst_w = max(1, src_w // 2)
-        next_rows = []
-        for y in range(dst_h):
-            r0 = rows[min(2 * y, src_h - 1)]
-            r1 = rows[min(2 * y + 1, src_h - 1)]
-            row_out = []
-            for x in range(dst_w):
-                x0 = min(2 * x, src_w - 1)
-                x1 = min(2 * x + 1, src_w - 1)
-                row_out.append(0.25 * (r0[x0] + r0[x1] + r1[x0] + r1[x1]))
-            next_rows.append(row_out)
-        rows = next_rows
-    h = len(rows)
-    w = len(rows[0]) if h else 0
-    flat = [float(v) for r in rows for v in r]
+
+def build_laplacian_pyramid(frame_gray, levels: int = PYRAMID_LEVELS) -> List:
+    """Build a multi-level Laplacian pyramid (PyEVM LDown pattern).
+
+    Each level `i < levels` holds the spatial bandpass residual `G_i - pyrUp(G_{i+1})`,
+    and the coarsest level `levels` holds the Gaussian residual `G_{levels}`.
+    """
+    g_pyr = build_gaussian_pyramid(frame_gray, levels=levels)
+    lap: List = []
+
+    if HAS_NUMPY and isinstance(g_pyr[0], np.ndarray):
+        for i in range(levels):
+            curr = g_pyr[i]
+            nxt = g_pyr[i + 1]
+            h, w = curr.shape[:2]
+            if HAS_CV2:
+                up = cv2.pyrUp(nxt, dstsize=(w, h))
+            else:
+                up = np.repeat(np.repeat(nxt, 2, axis=0), 2, axis=1)[:h, :w]
+            lap.append(curr - up)
+        lap.append(g_pyr[-1])
+        return lap
+
+    for i in range(levels):
+        curr = g_pyr[i]
+        nxt = g_pyr[i + 1]
+        h = len(curr)
+        w = len(curr[0]) if h else 0
+        up = _pyr_up_once_py(nxt, h, w)
+        diff = [
+            [curr[y][x] - up[y][x] for x in range(w)]
+            for y in range(h)
+        ]
+        lap.append(diff)
+    lap.append(g_pyr[-1])
+    return lap
+
+
+def gaussian_pyramid_downsample_3(frame_gray) -> Tuple[int, int, Sequence[float]]:
+    """Apply 3-level Gaussian pyramid downsampling (1640x1232 -> 205x154).
+
+    Returns (width, height, flat_luminance_values).
+    """
+    pyr = build_gaussian_pyramid(frame_gray, levels=PYRAMID_LEVELS)
+    coarsest = pyr[-1]
+    if HAS_NUMPY and isinstance(coarsest, np.ndarray):
+        h, w = coarsest.shape[:2]
+        return int(w), int(h), coarsest.ravel()
+
+    h = len(coarsest)
+    w = len(coarsest[0]) if h else 0
+    flat = [float(v) for r in coarsest for v in r]
     return w, h, flat
 
+
+# ---------------------------------------------------------------------------
+# Temporal Bandpass Filters (PyEVM + vidmag ideal FFT + Butterworth SOS)
+# ---------------------------------------------------------------------------
+
+def linear_detrend(trace: Sequence[float]) -> List[float]:
+    """Remove DC offset and linear illumination drift from a 1D luminance trace."""
+    n = len(trace)
+    if n == 0:
+        return []
+    x_mean = 0.5 * (n - 1)
+    y_mean = sum(trace) / float(n)
+    denom = sum((i - x_mean) ** 2 for i in range(n)) or 1.0
+    slope = sum((i - x_mean) * (float(trace[i]) - y_mean) for i in range(n)) / denom
+    return [float(trace[i]) - (y_mean + slope * (i - x_mean)) for i in range(n)]
+
+
+def ideal_fft_bandpass_1d(
+    trace: Sequence[float], low_hz: float, high_hz: float, fs: float
+) -> List[float]:
+    """Ideal FFT-domain temporal bandpass filter (PyEVM & vidmag baseline pattern).
+
+    Zeroes all spectral components outside `[low_hz, high_hz]` Hz and transforms
+    back to the time domain via inverse real FFT.
+    """
+    n = len(trace)
+    if n == 0:
+        return []
+    if HAS_NUMPY:
+        arr = np.asarray(trace, dtype=np.float64)
+        spec = np.fft.rfft(arr)
+        freqs = np.fft.rfftfreq(n, d=1.0 / fs)
+        mask = (freqs >= low_hz) & (freqs <= high_hz)
+        spec[~mask] = 0.0
+        return np.fft.irfft(spec, n=n).tolist()
+
+    # Exact pure-Python DFT -> ideal mask -> inverse real DFT
+    half = n // 2
+    two_pi_over_n = 2.0 * math.pi / float(n)
+    active_bins: List[Tuple[int, complex]] = []
+    for k in range(1, half + 1):
+        freq = k * fs / float(n)
+        if low_hz <= freq <= high_hz:
+            theta = -two_pi_over_n * k
+            c_step = math.cos(theta)
+            s_step = math.sin(theta)
+            c, s = 1.0, 0.0
+            re, im = 0.0, 0.0
+            for val in trace:
+                re += val * c
+                im += val * s
+                c, s = c * c_step - s * s_step, s * c_step + c * s_step
+            active_bins.append((k, complex(re, im)))
+
+    out = [0.0] * n
+    inv_n = 1.0 / float(n)
+    for k, Xk in active_bins:
+        weight = inv_n if (n % 2 == 0 and k == half) else (2.0 * inv_n)
+        theta = two_pi_over_n * k
+        c_step = math.cos(theta)
+        s_step = math.sin(theta)
+        c, s = 1.0, 0.0
+        xr, xi = Xk.real, Xk.imag
+        for t in range(n):
+            out[t] += weight * (xr * c - xi * s)
+            c, s = c * c_step - s * s_step, s * c_step + c * s_step
+    return out
+
+
+def iir_first_order_bandpass_1d(
+    trace: Sequence[float], low_hz: float, high_hz: float, fs: float
+) -> List[float]:
+    """PyEVM streaming first-order IIR bandpass (`lowpass_high - lowpass_low`)."""
+    if not trace:
+        return []
+    r_high = min(0.99, max(0.01, (2.0 * math.pi * high_hz) / (fs + 2.0 * math.pi * high_hz)))
+    r_low = min(0.99, max(0.001, (2.0 * math.pi * low_hz) / (fs + 2.0 * math.pi * low_hz)))
+    lp_high = float(trace[0])
+    lp_low = float(trace[0])
+    out: List[float] = []
+    for val in trace:
+        v = float(val)
+        lp_high = (1.0 - r_high) * lp_high + r_high * v
+        lp_low = (1.0 - r_low) * lp_low + r_low * v
+        out.append(lp_high - lp_low)
+    return out
+
+
+def temporal_bandpass_1d(
+    trace: Sequence[float], config: EVMConfig
+) -> List[float]:
+    """Dispatch temporal filtering (Butterworth SOS, ideal FFT, or first-order IIR)."""
+    centered = linear_detrend(trace)
+    mode = config.temporal_filter
+    if mode == "ideal_fft":
+        return ideal_fft_bandpass_1d(
+            centered, config.band_low_hz, config.band_high_hz, config.fps
+        )
+    if mode == "iir_first_order":
+        return iir_first_order_bandpass_1d(
+            centered, config.band_low_hz, config.band_high_hz, config.fps
+        )
+    # Default: zero-phase 4th-order Butterworth SOS (half-order forward+backward)
+    pass_order = max(2, config.butterworth_order // 2)
+    sos = design_butterworth_bandpass_sos(
+        config.band_low_hz,
+        config.band_high_hz,
+        config.fps,
+        order=pass_order,
+    )
+    return sosfiltfilt_1d(sos, centered)
+
+
+# ---------------------------------------------------------------------------
+# Seat ROI Geometry & <65 MB Volatile Ring Buffer
+# ---------------------------------------------------------------------------
 
 def point_in_polygon(x: float, y: float, polygon: Sequence[Sequence[float]]) -> bool:
     """Ray-casting point-in-polygon test in normalized [0.0, 1.0] coordinates."""
@@ -444,7 +710,6 @@ class EVMFrameRingBuffer:
                 grid.append(row_traces)
             return grid
 
-        # Pure-Python coarse cell sampling (center pixel of each cell)
         grid = []
         for gy in range(out_h):
             cy = min(self.height - 1, int((gy + 0.5) * cell_h))
@@ -461,19 +726,66 @@ class EVMFrameRingBuffer:
         return grid
 
 
+# ---------------------------------------------------------------------------
+# FFT -> Peak -> BPM + Per-Seat SNR (AlgorithmicPlanet MIT pattern retuned
+# from heart-rate band to 0.2-1.0 Hz respiratory band over seat ROIs)
+# ---------------------------------------------------------------------------
+
+def extract_respiratory_rate_from_fft(
+    freqs: Sequence[float],
+    mags: Sequence[float],
+    band_low_hz: float,
+    band_high_hz: float,
+    fps: float,
+    sample_count: int,
+) -> Tuple[float, float, float, float, float]:
+    """Extract (peak_freq_hz, bpm, snr, peak_mag, noise_floor) from FFT magnitudes.
+
+    Retunes AlgorithmicPlanet's `find_heart_rate` FFT-peak -> BPM pattern from
+    cardiac frequencies (0.8–3.0 Hz) to breathing (0.2–1.0 Hz = 12–60 BPM),
+    adding parabolic sub-bin interpolation and passband-median SNR calculation.
+    """
+    in_band_indices = [
+        i
+        for i, f in enumerate(freqs)
+        if band_low_hz <= f <= band_high_hz
+    ]
+    if not in_band_indices:
+        return 0.0, 0.0, 0.0, 0.0, 0.0
+
+    peak_idx = max(in_band_indices, key=lambda idx: mags[idx])
+    peak_freq = float(freqs[peak_idx])
+    peak_mag = float(mags[peak_idx])
+
+    # Parabolic sub-bin interpolation recovers off-grid breathing frequencies
+    # cleanly without inflating noise-only SNR.
+    if 0 < peak_idx < len(mags) - 1:
+        a, b, c = float(mags[peak_idx - 1]), float(mags[peak_idx]), float(mags[peak_idx + 1])
+        denom_p = a - 2.0 * b + c
+        if abs(denom_p) > 1e-12:
+            delta = max(-0.5, min(0.5, 0.5 * (a - c) / denom_p))
+            df = fps / float(max(1, sample_count))
+            peak_freq = float(freqs[peak_idx]) + delta * df
+            peak_mag = max(b, b - 0.25 * (a - c) * delta)
+
+    # Robust median noise floor inside respiratory band excluding peak ± 2 bins
+    noise_bins = [
+        float(mags[i])
+        for i in in_band_indices
+        if abs(i - peak_idx) > 2
+    ]
+    noise_floor = median(noise_bins)
+    snr = (peak_mag / noise_floor) if noise_floor > 1e-12 else 0.0
+    bpm = peak_freq * 60.0
+    return peak_freq, bpm, snr, peak_mag, noise_floor
+
+
 def analyze_respiratory_trace(
     trace: Sequence[float],
     seat_id: str,
     config: EVMConfig,
 ) -> SeatEVMResult:
-    """Run Butterworth 0.2–1.0 Hz bandpass + Hann FFT + respiratory SNR on a 1D trace.
-
-    SNR definition:
-      peak_magnitude / median(reference_band_magnitudes)
-    where peak_magnitude is the maximum spectral magnitude in [0.2, 1.0] Hz,
-    and reference_band_magnitudes are all bins in [0.2, 2.5] Hz excluding ±2 bins
-    around the peak bin (robust against both narrowband harmonics and DC leakage).
-    """
+    """Run temporal bandpass (0.2–1.0 Hz) + Hann FFT + respiratory SNR on a 1D trace."""
     n = len(trace)
     if n < 30:
         return SeatEVMResult(
@@ -488,70 +800,30 @@ def analyze_respiratory_trace(
             calibrated_threshold=config.calibrated_snr_threshold,
             freqs_hz=[],
             magnitudes=[],
+            temporal_filter_used=config.temporal_filter,
         )
 
-    # 1. Remove DC offset and linear illumination drift
-    x_mean = 0.5 * (n - 1)
-    y_mean = sum(trace) / float(n)
-    denom = sum((i - x_mean) ** 2 for i in range(n)) or 1.0
-    slope = sum((i - x_mean) * (float(trace[i]) - y_mean) for i in range(n)) / denom
-    centered = [float(trace[i]) - (y_mean + slope * (i - x_mean)) for i in range(n)]
+    # 1. Temporal bandpass filter (PyEVM / Butterworth SOS / ideal FFT)
+    filtered = temporal_bandpass_1d(trace, config)
 
-    # 2. Zero-phase Butterworth bandpass (0.2–1.0 Hz).
-    # Forward-backward sosfiltfilt doubles filter order, so half-order per pass
-    # yields an exact 4th-order zero-phase response flat down to 0.22 Hz.
-    pass_order = max(2, config.butterworth_order // 2)
-    sos = design_butterworth_bandpass_sos(
-        config.band_low_hz,
-        config.band_high_hz,
-        config.fps,
-        order=pass_order,
-    )
-    filtered = sosfiltfilt_1d(sos, centered)
-
-    # 3. Apply Hann window to suppress spectral leakage
+    # 2. Apply Hann window to suppress spectral leakage
     win = hann_window(n)
-    # Coherent gain compensation for Hann window (~0.5)
     windowed = [filtered[i] * win[i] * 2.0 for i in range(n)]
 
-    # 4. Real FFT magnitude spectrum
+    # 3. Real FFT magnitude spectrum
     freqs, mags = rfft_magnitude(windowed, config.fps)
 
-    # 5. Locate respiratory peak in [band_low_hz, band_high_hz]
-    in_band_indices = [
-        i
-        for i, f in enumerate(freqs)
-        if config.band_low_hz <= f <= config.band_high_hz
-    ]
-    if not in_band_indices:
-        peak_idx = 0
-        peak_freq = 0.0
-        peak_mag = 0.0
-    else:
-        peak_idx = max(in_band_indices, key=lambda idx: mags[idx])
-        peak_freq = freqs[peak_idx]
-        peak_mag = mags[peak_idx]
-        # Parabolic sub-bin interpolation recovers off-grid breathing frequency
-        # and amplitude without inflating noise-only SNR.
-        if 0 < peak_idx < len(mags) - 1:
-            a, b, c = mags[peak_idx - 1], mags[peak_idx], mags[peak_idx + 1]
-            denom_p = a - 2.0 * b + c
-            if abs(denom_p) > 1e-12:
-                delta = max(-0.5, min(0.5, 0.5 * (a - c) / denom_p))
-                df = config.fps / float(n)
-                peak_freq = freqs[peak_idx] + delta * df
-                peak_mag = max(b, b - 0.25 * (a - c) * delta)
+    # 4. FFT-peak -> BPM + SNR (AlgorithmicPlanet pattern retuned to 0.2-1.0 Hz)
+    peak_freq, bpm, snr, peak_mag, noise_floor = extract_respiratory_rate_from_fft(
+        freqs=freqs,
+        mags=mags,
+        band_low_hz=config.band_low_hz,
+        band_high_hz=config.band_high_hz,
+        fps=config.fps,
+        sample_count=n,
+    )
 
-    # 6. Compute robust median noise floor across [0.2, 1.0] Hz excluding peak ±2 bins
-    noise_bins = [
-        mags[i]
-        for i in in_band_indices
-        if abs(i - peak_idx) > 2
-    ]
-    noise_floor = median(noise_bins)
-    snr = (peak_mag / noise_floor) if noise_floor > 1e-12 else 0.0
-
-    # 7. Compare ONLY against calibrated threshold from kill_test.py (never hardcoded)
+    # 5. Compare ONLY against calibrated threshold from kill_test.py (never hardcoded)
     threshold_calibrated = config.calibrated_snr_threshold is not None
     exceeds = (
         bool(snr >= config.calibrated_snr_threshold)
@@ -567,7 +839,7 @@ def analyze_respiratory_trace(
     return SeatEVMResult(
         seat_id=seat_id,
         peak_freq_hz=round(peak_freq, 4),
-        bpm=round(peak_freq * 60.0, 2),
+        bpm=round(bpm, 2),
         snr=round(snr, 3),
         peak_magnitude=round(peak_mag, 6),
         noise_floor=round(noise_floor, 6),
@@ -576,6 +848,7 @@ def analyze_respiratory_trace(
         calibrated_threshold=config.calibrated_snr_threshold,
         freqs_hz=vis_freqs,
         magnitudes=vis_mags,
+        temporal_filter_used=config.temporal_filter,
     )
 
 
@@ -602,12 +875,6 @@ class EVMRespirationEngine:
             height=grid_height,
         )
         self._settle_elapsed_s: float = 0.0
-        self._sos = design_butterworth_bandpass_sos(
-            self.config.band_low_hz,
-            self.config.band_high_hz,
-            self.config.fps,
-            order=self.config.butterworth_order,
-        )
 
     @staticmethod
     def locked_camera_controls() -> Dict[str, object]:
@@ -696,7 +963,7 @@ class EVMRespirationEngine:
             for row in grid_traces:
                 e_row = []
                 for cell_series in row:
-                    filtered = sosfiltfilt_1d(self._sos, cell_series)
+                    filtered = temporal_bandpass_1d(cell_series, self.config)
                     rms = math.sqrt(
                         sum(v * v for v in filtered) / max(1, len(filtered))
                     )
@@ -736,16 +1003,12 @@ def generate_synthetic_breathing_trace(
     mains_amp: float = 0.8,
     seed: int = 42,
 ) -> List[float]:
-    """Synthesize a luminance trace with a weak breathing sine buried in noise + drift.
-
-    Used by unit tests, --self-test, and offline kill-test simulations.
-    """
+    """Synthesize a luminance trace with a weak breathing sine buried in noise + drift."""
     rng = random.Random(seed)
     n = int(round(duration_s * fps))
     trace: List[float] = []
     for i in range(n):
         t = i / fps
-        # Base cabin luminance + slow 0.04 Hz cloud/thermal drift + 1.8 Hz chassis/wind + breathing + Gaussian noise
         val = (
             118.0
             + drift_amp * math.sin(2.0 * math.pi * 0.04 * t + 0.3)
@@ -758,7 +1021,7 @@ def generate_synthetic_breathing_trace(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="ODC Phase 1 EVM Respiration Engine")
+    parser = argparse.ArgumentParser(description="ODC Phase 1/2 EVM Respiration Engine")
     parser.add_argument(
         "--self-test",
         action="store_true",
@@ -770,10 +1033,16 @@ def main() -> int:
         default=0.30,
         help="Synthetic breathing frequency in Hz (default 0.30 Hz = 18 BPM)",
     )
+    parser.add_argument(
+        "--filter",
+        choices=VALID_TEMPORAL_FILTERS,
+        default="butterworth_sos",
+        help="Temporal bandpass filter mode",
+    )
     args = parser.parse_args()
 
     if args.self_test:
-        cfg = EVMConfig()
+        cfg = EVMConfig(temporal_filter=args.filter)
         buf_bytes = estimate_buffer_ram_bytes()
         buf_mb = buf_bytes / (1024.0 * 1024.0)
         assert buf_bytes < MAX_BUFFER_RAM_BYTES, f"Buffer {buf_mb:.2f} MB >= 65 MB!"
@@ -787,7 +1056,8 @@ def main() -> int:
             seed=42,
         )
         res = analyze_respiratory_trace(trace, seat_id="Synthetic_Test_Seat", config=cfg)
-        print("=== ODC Phase 1 EVM Engine Self-Test ===")
+        print("=== ODC Phase 2 Refined EVM Engine Self-Test ===")
+        print(f"Temporal filter      : {cfg.temporal_filter} (PyEVM / Butterworth SOS)")
         print(f"Level-3 grid         : {LEVEL3_WIDTH}x{LEVEL3_HEIGHT} (3-level Gaussian pyramid)")
         print(f"Frame ring buffer    : {buf_mb:.2f} MB (hard limit < 65.00 MB) -> PASS")
         print(f"Target breath signal : {args.breath_hz:.3f} Hz ({args.breath_hz * 60.0:.1f} BPM)")

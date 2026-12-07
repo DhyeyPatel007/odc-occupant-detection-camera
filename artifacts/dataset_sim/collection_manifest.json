@@ -1,0 +1,17 @@
+{
+  "mount_id": "central_roof_dome",
+  "privacy_strict_no_photos": true,
+  "consent_signed": false,
+  "anonymize_faces": true,
+  "total_samples": 24,
+  "split_counts": {
+    "train": 18,
+    "val": 2,
+    "test": 4
+  },
+  "lighting_counts": {
+    "day": 12,
+    "night_ir": 12
+  },
+  "dataset_yaml": "artifacts/dataset_sim/dataset.yaml"
+}
